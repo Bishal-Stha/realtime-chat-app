@@ -78,6 +78,26 @@ JWT validity and room membership are checked **before** calling `accept()`. Unau
 - Presence broadcasts `online` only on the user's **first** socket in a room and `offline` only after their **last** socket disconnects (or is pruned).
 - Dead sockets caught during broadcast are safely pruned so one dropped client never breaks delivery to others.
 
+## Running locally
+
+Backend:
+
+```bash
+pip install -r requirements.txt
+python -m backend.seed
+uvicorn backend.main:app --reload --port 8000
+```
+
+Frontend:
+
+```bash
+cd frontend
+pnpm install
+pnpm run dev
+```
+
+Open `http://127.0.0.1:5173`. Use the demo quick-fill buttons (`Alice (Demo)` in one browser/window and `Bob (Demo)` in another) to test live messaging, multi-tab presence, typing indicators, and reconnect gap-fill. Set `VITE_API_URL` if your backend runs on another host/port.
+
 ## Running tests
 
 ```bash
