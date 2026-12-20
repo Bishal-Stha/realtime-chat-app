@@ -45,6 +45,31 @@ Fake demo accounts (for local testing only):
 | `POST` | `/rooms/{id}/join` | Bearer | Idempotently joins a room |
 | `GET` | `/rooms/{id}/messages?limit=&before_id=&after_id=` | Bearer (member) | Returns `403` for non-members; supports scroll-back (`before_id`) and reconnect gap-fill (`after_id`) |
 
+## WebSocket protocol (`WS /ws/rooms/{room_id}?token=<jwt>`)
+
+JWT validity and room membership are checked **before** calling `accept()`. Unauthorized connections close immediately with code `1008` (Policy Violation).
+
+> **Token-in-query-param trade-off:** Browsers cannot attach custom `Authorization` headers to the native `WebSocket` handshake. Passing `?token=` allows strict pre-accept auth, but query strings can show up in reverse-proxy access logs (this app never logs tokens). A production alternative is an HttpOnly cookie or a short-lived single-use ticket endpoint, or authenticating with a first `auth` frame after accept.
+
+| Direction | `type` | Payload fields | Persisted? | Notes |
+| --- | --- | --- | --- | --- |
+| Client -> Server | `message` | `body`, optional `client_ref` | Yes | Inserted & committed **before** broadcast |
+| Server -> Room | `message` | `message: {id, room_id, sender_id, sender_name, body, created_at_utc}`, optional `client_ref` | Yes | Canonical server `id` matches REST history |
+| Client -> Server | `typing` | `is_typing` (`bool`) | No | Relayed to others in the room |
+| Server -> Others | `typing` | `room_id`, `user_id`, `display_name`, `is_typing` | No | Client expires indicator after ~3 s |
+| Server -> Client | `presence_snapshot` | `room_id`, `online_users: [{user_id, display_name}]` | No | Sent once immediately on connect |
+| Server -> Room | `presence` | `room_id`, `user_id`, `display_name`, `status` (`online`/`offline`), `online_users` | No | Emitted only on first tab open / last tab close |
+| Server -> Client | `ping` | `ts` | No | Heartbeat interval defaults to `25s` (timeout `60s`) |
+| Client -> Server | `pong` | — | No | Resets socket liveness timestamp |
+| Client -> Server | `ping` | — | No | Server immediately replies `pong` |
+| Server -> Client | `error` | `detail` | No | Validation error; socket stays open |
+
+## Reconnect & gap-fill
+
+1. Messages are always saved to the database first and broadcast with the server's autoincrement `id`.
+2. When the socket drops, the client reconnects with exponential backoff (`1s -> 2s -> 4s ...` capped at `15s`, with jitter).
+3. On reconnect, the client fetches `GET /rooms/{id}/messages?after_id=<last_seen_id>` and merges both REST and live WebSocket messages by `id` (deduplicating duplicates cleanly).
+
 ## Presence & multi-tab tracking
 
 `ConnectionManager` tracks active sockets per `(room_id, user_id)` in process memory:

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
+import time
 from collections.abc import AsyncIterator, Generator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import desc, func, select
@@ -96,6 +99,51 @@ def _build_room_out(
     )
 
 
+async def _broadcast_with_presence(
+    manager: ConnectionManager,
+    room_id: int,
+    payload: dict[str, object],
+    exclude: WebSocket | None = None,
+) -> None:
+    """Broadcast a payload and emit offline presence for any pruned last socket."""
+    went_offline = await manager.broadcast(room_id, payload, exclude=exclude)
+    for offline_user in went_offline:
+        await manager.broadcast(
+            room_id,
+            {
+                "type": "presence",
+                "room_id": room_id,
+                "user_id": offline_user["user_id"],
+                "display_name": offline_user["display_name"],
+                "status": "offline",
+                "online_users": manager.get_online_users(room_id),
+            },
+        )
+
+
+def _persist_message(
+    session_factory: object,
+    room_id: int,
+    sender_id: int,
+    sender_name: str,
+    body: str,
+) -> MessageOut:
+    """Insert and commit a message row before broadcasting it (persistence-first)."""
+    with session_factory() as db:  # type: ignore[operator]
+        msg = Message(room_id=room_id, sender_id=sender_id, body=body)
+        db.add(msg)
+        db.commit()
+        db.refresh(msg)
+        return MessageOut(
+            id=msg.id,
+            room_id=msg.room_id,
+            sender_id=msg.sender_id,
+            sender_name=sender_name,
+            body=msg.body,
+            created_at_utc=format_utc_iso(msg.created_at_utc),
+        )
+
+
 def create_app(
     database_url: str | None = None,
     settings: Settings | None = None,
@@ -123,7 +171,7 @@ def create_app(
 
     app = FastAPI(
         title="CSIT Study-Group Real-Time Chat API",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
     )
     app.state.settings = cfg
@@ -342,6 +390,186 @@ def create_app(
             next_before_id=next_before_id,
             last_id=last_id,
         )
+
+    @app.websocket("/ws/rooms/{room_id}")
+    async def room_websocket(
+        websocket: WebSocket,
+        room_id: int,
+        token: str | None = Query(default=None),
+    ) -> None:
+        cfg: Settings = websocket.app.state.settings
+        mgr: ConnectionManager = websocket.app.state.manager
+        sf = websocket.app.state.session_factory
+
+        # Authenticate JWT and verify room membership BEFORE accepting.
+        if not token:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Missing token")
+            return
+        try:
+            payload = decode_access_token(token, cfg)
+        except ValueError:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid token")
+            return
+
+        user_id = int(payload["user_id"])
+        with sf() as db:
+            user = db.get(User, user_id)
+            room = db.get(Room, room_id)
+            if user is None or room is None or not _is_member(db, room_id, user_id):
+                await websocket.close(
+                    code=status.WS_1008_POLICY_VIOLATION,
+                    reason="Unauthorized for this room",
+                )
+                return
+            display_name = user.display_name
+
+        await websocket.accept()
+        became_online, online_users = mgr.connect(room_id, user_id, display_name, websocket)
+
+        # Send full presence snapshot to the newly connected socket.
+        await websocket.send_json(
+            {
+                "type": "presence_snapshot",
+                "room_id": room_id,
+                "online_users": online_users,
+            }
+        )
+        if became_online:
+            await _broadcast_with_presence(
+                mgr,
+                room_id,
+                {
+                    "type": "presence",
+                    "room_id": room_id,
+                    "user_id": user_id,
+                    "display_name": display_name,
+                    "status": "online",
+                    "online_users": online_users,
+                },
+                exclude=websocket,
+            )
+
+        async def _heartbeat_loop() -> None:
+            interval = max(cfg.heartbeat_interval_seconds, 0.2)
+            timeout = max(cfg.heartbeat_timeout_seconds, interval * 1.5)
+            while True:
+                await asyncio.sleep(interval)
+                if mgr.is_stale(websocket, timeout):
+                    with suppress(Exception):
+                        await websocket.close(
+                            code=status.WS_1001_GOING_AWAY, reason="Heartbeat timeout"
+                        )
+                    return
+                try:
+                    await websocket.send_json({"type": "ping", "ts": time.time()})
+                except Exception:  # noqa: BLE001 - socket already gone
+                    return
+
+        heartbeat_task = asyncio.create_task(_heartbeat_loop())
+
+        try:
+            while True:
+                raw_text = await websocket.receive_text()
+                mgr.touch(websocket)
+                try:
+                    data = json.loads(raw_text)
+                except json.JSONDecodeError:
+                    await websocket.send_json(
+                        {"type": "error", "detail": "Invalid JSON message"}
+                    )
+                    continue
+
+                if not isinstance(data, dict):
+                    await websocket.send_json(
+                        {"type": "error", "detail": "Payload must be a JSON object"}
+                    )
+                    continue
+
+                event_type = data.get("type")
+
+                if event_type == "pong":
+                    continue
+
+                if event_type == "ping":
+                    await websocket.send_json({"type": "pong", "ts": time.time()})
+                    continue
+
+                if event_type == "typing":
+                    is_typing = bool(data.get("is_typing", True))
+                    await _broadcast_with_presence(
+                        mgr,
+                        room_id,
+                        {
+                            "type": "typing",
+                            "room_id": room_id,
+                            "user_id": user_id,
+                            "display_name": display_name,
+                            "is_typing": is_typing,
+                        },
+                        exclude=websocket,
+                    )
+                    continue
+
+                if event_type == "message":
+                    raw_body = data.get("body", "")
+                    if not isinstance(raw_body, str):
+                        await websocket.send_json(
+                            {"type": "error", "detail": "Message body must be a string"}
+                        )
+                        continue
+                    cleaned = raw_body.strip()
+                    if not cleaned:
+                        await websocket.send_json(
+                            {"type": "error", "detail": "Message body cannot be empty"}
+                        )
+                        continue
+                    if len(cleaned) > cfg.max_message_length:
+                        await websocket.send_json(
+                            {
+                                "type": "error",
+                                "detail": f"Message exceeds {cfg.max_message_length} characters",
+                            }
+                        )
+                        continue
+
+                    # Persistence-first: commit DB row BEFORE broadcasting so live
+                    # stream and paginated/gap-fill history share canonical server IDs.
+                    saved = await asyncio.to_thread(
+                        _persist_message, sf, room_id, user_id, display_name, cleaned
+                    )
+                    outbound: dict[str, object] = {
+                        "type": "message",
+                        "message": saved.model_dump(),
+                    }
+                    client_ref = data.get("client_ref")
+                    if isinstance(client_ref, str) and len(client_ref) <= 64:
+                        outbound["client_ref"] = client_ref
+                    await _broadcast_with_presence(mgr, room_id, outbound)
+                    continue
+
+                await websocket.send_json(
+                    {"type": "error", "detail": f"Unknown event type: {event_type}"}
+                )
+        except WebSocketDisconnect:
+            pass
+        finally:
+            heartbeat_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat_task
+            went_offline, remaining_online = mgr.disconnect(room_id, user_id, websocket)
+            if went_offline:
+                await _broadcast_with_presence(
+                    mgr,
+                    room_id,
+                    {
+                        "type": "presence",
+                        "room_id": room_id,
+                        "user_id": user_id,
+                        "display_name": display_name,
+                        "status": "offline",
+                        "online_users": remaining_online,
+                    },
+                )
 
     return app
 
