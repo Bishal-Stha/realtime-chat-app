@@ -78,4 +78,14 @@ JWT validity and room membership are checked **before** calling `accept()`. Unau
 - Presence broadcasts `online` only on the user's **first** socket in a room and `offline` only after their **last** socket disconnects (or is pruned).
 - Dead sockets caught during broadcast are safely pruned so one dropped client never breaks delivery to others.
 
+## Running tests
+
+```bash
+pytest --cov=backend --cov-report=term-missing
+```
+
+Tests cover REST auth, room membership enforcement (`403` on REST, `1008` on WS), persistence-first WS broadcast (saved ID equals broadcast ID), `before_id` scroll-back & `after_id` gap-fill ordering, multi-tab presence, non-persisted typing relay, heartbeat `ping`/`pong`, and dead socket pruning.
+
+CI runs automatically on push and pull requests via [.github/workflows/ci.yml](.github/workflows/ci.yml).
+
 > All seeded accounts and messages are fake demo data for local testing only.
