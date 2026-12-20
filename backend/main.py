@@ -424,16 +424,29 @@ def create_app(
             display_name = user.display_name
 
         await websocket.accept()
-        became_online, online_users = mgr.connect(room_id, user_id, display_name, websocket)
+        # Send the initial presence snapshot BEFORE registering the socket in
+        # the room broadcast map so concurrent joins cannot interleave a
+        # `presence` frame ahead of `presence_snapshot`.
+        existing_online = mgr.get_online_users(room_id)
+        if not any(u["user_id"] == user_id for u in existing_online):
+            initial_online = sorted(
+                [*existing_online, {"user_id": user_id, "display_name": display_name}],
+                key=lambda item: (item["display_name"].lower(), item["user_id"]),
+            )
+        else:
+            initial_online = existing_online
+        try:
+            await websocket.send_json(
+                {
+                    "type": "presence_snapshot",
+                    "room_id": room_id,
+                    "online_users": initial_online,
+                }
+            )
+        except Exception:  # noqa: BLE001 - client dropped during handshake
+            return
 
-        # Send full presence snapshot to the newly connected socket.
-        await websocket.send_json(
-            {
-                "type": "presence_snapshot",
-                "room_id": room_id,
-                "online_users": online_users,
-            }
-        )
+        became_online, online_users = mgr.connect(room_id, user_id, display_name, websocket)
         if became_online:
             await _broadcast_with_presence(
                 mgr,
@@ -550,7 +563,7 @@ def create_app(
                 await websocket.send_json(
                     {"type": "error", "detail": f"Unknown event type: {event_type}"}
                 )
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
             heartbeat_task.cancel()

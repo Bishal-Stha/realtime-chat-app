@@ -1,0 +1,14 @@
+CSIT Study-Group Real-Time Chat — 50-Client WebSocket Load Test
+================================================================
+Timestamp (UTC):       2026-12-20T16:07:07.138607Z
+Concurrent clients:    50
+Senders x msgs/sender: 10 x 2 (pacing 20.0 ms)
+Connect elapsed:       0.113 s
+Messages sent:         20
+Deliveries received:   1000 / 1000 (100.0%)
+Unique IDs / DB rows:  20 / 20
+Total fan-out time:    0.429 s
+Throughput:            2333.7 deliveries/sec
+Latency min/mean/p50:  1.64 / 4.95 / 5.0 ms
+Latency p95/p99/max:   7.74 / 9.23 / 10.0 ms
+Errors:                0

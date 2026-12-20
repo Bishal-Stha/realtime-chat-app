@@ -1,0 +1,27 @@
+{
+  "timestamp_utc": "2026-12-20T16:07:07.138607Z",
+  "target_url": "http://127.0.0.1:33449",
+  "clients_connected": 50,
+  "senders": 10,
+  "messages_per_sender": 2,
+  "pacing_ms": 20.0,
+  "connect_elapsed_s": 0.113,
+  "messages_sent": 20,
+  "expected_deliveries": 1000,
+  "received_deliveries": 1000,
+  "delivery_completeness_pct": 100.0,
+  "unique_broadcast_ids": 20,
+  "db_persisted_count": 20,
+  "total_elapsed_s": 0.429,
+  "throughput_deliveries_per_sec": 2333.7,
+  "latency_ms": {
+    "min": 1.64,
+    "mean": 4.95,
+    "p50": 5.0,
+    "p95": 7.74,
+    "p99": 9.23,
+    "max": 10.0
+  },
+  "error_count": 0,
+  "errors": []
+}
