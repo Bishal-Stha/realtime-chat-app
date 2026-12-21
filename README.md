@@ -36,7 +36,23 @@ Open `http://127.0.0.1:5173`. Fake demo accounts seeded by default:
 - `alice@example.com` / `StudyDemo123!`
 - `bob@example.com` / `StudyDemo123!`
 
-Set `VITE_API_URL` if your backend runs on a different host or port.
+Set `VITE_API_URL` (and optionally `VITE_WS_URL`, which otherwise derives `ws://` / `wss://` from `VITE_API_URL`) if your backend runs on a different host or port.
+
+## Deployment
+
+- **Live Frontend (Vercel):** [https://realtime-chat-app-ui.vercel.app](https://realtime-chat-app-ui.vercel.app)
+
+### Backend (Render or Railway)
+
+- **Render (`render.yaml`):** Connect this repository as a Blueprint on Render. It provisions a Python web service (`uvicorn backend.main:app --host 0.0.0.0 --port $PORT`, health check `/health`), a managed PostgreSQL database wired to `DATABASE_URL`, and auto-generates `JWT_SECRET_KEY`. Set `CORS_ORIGINS` to your Vercel frontend URL (e.g. `https://realtime-chat-app-ui.vercel.app`).
+- **Railway (`railway.toml`):** Create a new service from this repository; `railway.toml` configures Nixpacks with `uvicorn backend.main:app --host 0.0.0.0 --port $PORT` and `/health`. Attach a PostgreSQL plugin (`DATABASE_URL`) and set `JWT_SECRET` (or `JWT_SECRET_KEY`) and `CORS_ORIGINS`.
+
+### Frontend (Vercel)
+
+Deploy `frontend/` as its own Vercel project (using `frontend/vercel.json` for SPA fallback) and configure the following environment variables in Vercel:
+
+- `VITE_API_URL`: Your deployed Render/Railway backend URL (e.g. `https://realtime-chat-app-api.onrender.com`)
+- `VITE_WS_URL`: Optional explicit WebSocket base URL (e.g. `wss://realtime-chat-app-api.onrender.com`; defaults to `VITE_API_URL` with `http` replaced by `ws`)
 
 ## Data model
 
