@@ -16,8 +16,10 @@ class Settings:
         default_factory=lambda: os.getenv("DATABASE_URL", "sqlite:///./chat.db")
     )
     jwt_secret: str = field(
-        default_factory=lambda: os.getenv(
-            "JWT_SECRET", "dev-only-insecure-secret-change-in-production"
+        default_factory=lambda: (
+            os.getenv("JWT_SECRET")
+            or os.getenv("JWT_SECRET_KEY")
+            or "dev-only-insecure-secret-change-in-production"
         )
     )
     jwt_algorithm: str = field(

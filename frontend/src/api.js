@@ -1,11 +1,13 @@
 const DEFAULT_API = "http://127.0.0.1:8000";
 
 export const API_BASE = (import.meta.env.VITE_API_URL || DEFAULT_API).replace(/\/+$/, "");
+export const WS_BASE = (
+  import.meta.env.VITE_WS_URL || API_BASE.replace(/^http/i, "ws")
+).replace(/\/+$/, "");
 
 export function wsRoomUrl(roomId, token) {
-  const wsBase = API_BASE.replace(/^http/i, "ws");
   const params = new URLSearchParams({ token });
-  return `${wsBase}/ws/rooms/${roomId}?${params.toString()}`;
+  return `${WS_BASE}/ws/rooms/${roomId}?${params.toString()}`;
 }
 
 async function apiFetch(path, { method = "GET", body, token } = {}) {
