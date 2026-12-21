@@ -4,11 +4,13 @@ import {
   fetchMe,
   fetchMessages,
   fetchRooms,
+  isDemoMode,
   joinRoom,
   loginAccount,
   registerAccount,
   wsRoomUrl,
 } from "./api.js";
+import { DemoSocket } from "./demoBackend.js";
 
 const TOKEN_STORAGE_KEY = "csit_chat_token";
 const TYPING_EXPIRY_MS = 3000;
@@ -41,6 +43,14 @@ function formatTime(isoString) {
   } catch {
     return "";
   }
+}
+
+function initials(name) {
+  const parts = String(name || "?")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2);
+  return parts.map((p) => p[0]?.toUpperCase() || "").join("") || "?";
 }
 
 export default function App() {
@@ -279,7 +289,9 @@ export default function App() {
         wsRef.current.close();
         wsRef.current = null;
       }
-      const socket = new WebSocket(wsRoomUrl(activeRoomId, token));
+      const socket = isDemoMode()
+        ? new DemoSocket(activeRoomId, token)
+        : new WebSocket(wsRoomUrl(activeRoomId, token));
       wsRef.current = socket;
 
       socket.onopen = () => {
@@ -439,10 +451,20 @@ export default function App() {
     }
   }
 
-  function quickFillDemo(account) {
-    setAuthMode("login");
-    setAuthForm({ email: account.email, displayName: "", password: account.password });
+  async function quickSignInDemo(account) {
     setAuthError("");
+    setAuthBusy(true);
+    try {
+      const session = await loginAccount({ email: account.email, password: account.password });
+      applySession(session);
+      setAuthForm({ email: "", displayName: "", password: "" });
+    } catch (err) {
+      setAuthMode("login");
+      setAuthForm({ email: account.email, displayName: "", password: account.password });
+      setAuthError(err.message);
+    } finally {
+      setAuthBusy(false);
+    }
   }
 
   async function handleCreateRoom(e) {
@@ -558,16 +580,21 @@ export default function App() {
           </p>
 
           <div className="demo-box">
-            <span className="demo-label">Fake demo accounts (local testing only)</span>
+            <span className="demo-label">
+              {isDemoMode()
+                ? "Instant demo (local browser sync — no server setup needed)"
+                : "Demo accounts (seeded backend)"}
+            </span>
             <div className="demo-buttons">
               {DEMO_ACCOUNTS.map((acct) => (
                 <button
                   key={acct.email}
                   type="button"
                   className="btn-secondary"
-                  onClick={() => quickFillDemo(acct)}
+                  disabled={authBusy}
+                  onClick={() => quickSignInDemo(acct)}
                 >
-                  Use {acct.label}
+                  Enter as {acct.label}
                 </button>
               ))}
             </div>
@@ -733,8 +760,8 @@ export default function App() {
 
         <div className="sidebar-footer">
           <div className="user-chip">
-            <span className="presence-dot online" />
-            <div>
+            <span className="avatar-badge">{initials(user.display_name)}</span>
+            <div className="user-info">
               <div className="user-name">{user.display_name}</div>
               <div className="user-email">{user.email}</div>
             </div>
@@ -776,7 +803,13 @@ export default function App() {
 
         <div className={`status-banner ${connStatus}`} role="status">
           <span className={`presence-dot ${connStatus}`} />
-          {connStatus === "connected" && <span>Connected — live updates active</span>}
+          {connStatus === "connected" && (
+            <span>
+              {isDemoMode()
+                ? "Demo Mode (Browser Sync) — open a 2nd tab to test live multi-tab chat"
+                : "Connected — live WebSocket updates active"}
+            </span>
+          )}
           {connStatus === "reconnecting" && (
             <span>
               Reconnecting... (attempt {reconnectAttempt}, will gap-fill missed messages)
@@ -831,12 +864,15 @@ export default function App() {
                 const mine = msg.sender_id === user.id;
                 return (
                   <article key={msg.id} className={mine ? "msg-row mine" : "msg-row"}>
+                    {!mine && (
+                      <span className="avatar-badge msg-avatar" aria-hidden="true">
+                        {initials(msg.sender_name)}
+                      </span>
+                    )}
                     <div className="msg-bubble">
                       <div className="msg-meta">
                         <strong>{mine ? "You" : msg.sender_name}</strong>
-                        <span>
-                          #{msg.id} · {formatTime(msg.created_at_utc)}
-                        </span>
+                        <span>{formatTime(msg.created_at_utc)}</span>
                       </div>
                       <p className="msg-body">{msg.body}</p>
                     </div>

@@ -41,6 +41,7 @@ Set `VITE_API_URL` (and optionally `VITE_WS_URL`, which otherwise derives `ws://
 ## Deployment
 
 - **Live Frontend (Vercel):** [https://realtime-chat-app-ui.vercel.app](https://realtime-chat-app-ui.vercel.app)
+  When `VITE_API_URL` is not configured, the hosted frontend runs in **Demo Mode (Browser Sync)** using `localStorage` + `BroadcastChannel` so login, registration, room creation, and multi-tab messaging work out of the box without a live server. Set `VITE_API_URL` to connect it to the FastAPI + WebSocket backend below.
 
 ### Backend (Render or Railway)
 
